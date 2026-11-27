@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 
 import aiosqlite
@@ -75,6 +76,8 @@ async def init_db():
         await _ensure_column(db, "devices", "device_type", f"TEXT NOT NULL DEFAULT '{DEFAULT_DEVICE_TYPE}'")
         # Cena za kWh ustawiana przez użytkownika (NULL = nie podano)
         await _ensure_column(db, "devices", "price_per_kwh", "REAL")
+        # Własne nazwy czujników jako JSON {metryka: nazwa} (NULL = nazwy domyślne)
+        await _ensure_column(db, "devices", "sensor_names", "TEXT")
 
         await db.execute("""
             CREATE TABLE IF NOT EXISTS readings (
@@ -169,7 +172,22 @@ async def delete_session(token_hash: str):
 
 # ---------- Urządzenia ----------
 
-_DEVICE_COLUMNS = "id, name, token, device_type, created_at, price_per_kwh"
+_DEVICE_COLUMNS = "id, name, token, device_type, created_at, price_per_kwh, sensor_names"
+
+
+def _load_sensor_names(raw) -> dict:
+    if not raw:
+        return {}
+
+    try:
+        names = json.loads(raw)
+    except ValueError:
+        return {}
+
+    if not isinstance(names, dict):
+        return {}
+
+    return {str(k): str(v) for k, v in names.items()}
 
 
 def _device_row(row) -> dict:
@@ -180,6 +198,7 @@ def _device_row(row) -> dict:
         "device_type": row[3],
         "created_at": row[4],
         "price_per_kwh": row[5],
+        "sensor_names": _load_sensor_names(row[6]),
     }
 
 
@@ -220,9 +239,17 @@ async def get_device(user_id: int, device_id: int):
 
 
 async def update_device(user_id: int, device_id: int, changes: dict):
-    """Zmienia nazwę i/lub cenę. Zwraca zaktualizowane urządzenie albo None."""
-    allowed = {"name", "price_per_kwh"}
+    """Zmienia nazwę, cenę i/lub nazwy czujników. Zwraca zaktualizowane urządzenie albo None."""
+    allowed = {"name", "price_per_kwh", "sensor_names"}
     fields = [key for key in changes if key in allowed]
+
+    def stored(key):
+        value = changes[key]
+
+        if key == "sensor_names":
+            return json.dumps(value, ensure_ascii=False) if value else None
+
+        return value
 
     if fields:
         assignments = ", ".join(f"{key} = ?" for key in fields)
@@ -230,7 +257,7 @@ async def update_device(user_id: int, device_id: int, changes: dict):
         async with _db() as db:
             await db.execute(
                 f"UPDATE devices SET {assignments} WHERE id = ? AND user_id = ?",
-                (*[changes[key] for key in fields], device_id, user_id),
+                (*[stored(key) for key in fields], device_id, user_id),
             )
             await db.commit()
 
@@ -268,6 +295,7 @@ async def create_device(user_id: int, name: str, token: str, device_type: str):
         "device_type": device_type,
         "created_at": created_at,
         "price_per_kwh": None,
+        "sensor_names": {},
     }
 
 

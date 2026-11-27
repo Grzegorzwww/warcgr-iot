@@ -44,6 +44,9 @@ latest = {}
 # token -> czas ostatniej wiadomości (time.time())
 last_seen = {}
 
+# token -> {metryka: czas ostatniego odczytu (time.time())}
+latest_at = {}
+
 _loop = None
 _client = None
 
@@ -61,12 +64,28 @@ def forget_token(token: str):
     known_tokens.pop(token, None)
     latest.pop(token, None)
     last_seen.pop(token, None)
+    latest_at.pop(token, None)
+
+
+def online_timeout(device_type: Optional[str]) -> int:
+    return DEVICE_TYPES.get(device_type, {}).get("online_timeout_s", ONLINE_TIMEOUT_S)
 
 
 def is_online(token: str) -> bool:
     seen = last_seen.get(token)
+    device_type = known_tokens.get(token, {}).get("device_type")
 
-    return seen is not None and time.time() - seen <= ONLINE_TIMEOUT_S
+    return seen is not None and time.time() - seen <= online_timeout(device_type)
+
+
+def latest_age(token: str) -> dict:
+    """{metryka: ile sekund temu przyszedł ostatni odczyt} – liczone po stronie serwera."""
+    now = time.time()
+
+    return {
+        metric: round(max(0.0, now - ts), 1)
+        for metric, ts in latest_at.get(token, {}).items()
+    }
 
 
 def parse_topic(topic: str, device_type: str) -> Optional[str]:
@@ -95,7 +114,7 @@ def parse_topic(topic: str, device_type: str) -> Optional[str]:
     return metric if metric in config["metrics"] else None
 
 
-def process_message(topic: str, payload: str) -> Optional[tuple]:
+def process_message(topic: str, payload: str, retained: bool = False) -> Optional[tuple]:
     """Aktualizuje stan w pamięci. Zwraca (device_id, device_type, metryka, wartość) lub None."""
     token = topic.split("/", 1)[0]
     info = known_tokens.get(token)
@@ -104,9 +123,15 @@ def process_message(topic: str, payload: str) -> Optional[tuple]:
         return None
 
     device_type = info["device_type"]
+    config = DEVICE_TYPES.get(device_type, {})
     metric = parse_topic(topic, device_type)
 
     if metric is None:
+        return None
+
+    # Retained = ostatnia wartość trzymana przez broker (np. po restarcie portalu);
+    # dla takich typów nie może udawać świeżego odczytu
+    if retained and config.get("ignore_retained"):
         return None
 
     payload = payload.strip()
@@ -122,8 +147,16 @@ def process_message(topic: str, payload: str) -> Optional[tuple]:
     if not math.isfinite(value):
         return None
 
+    value_range = config.get("value_range")
+
+    if value_range is not None and not value_range[0] <= value <= value_range[1]:
+        return None
+
+    now = time.time()
+
     latest.setdefault(token, {})[metric] = payload
-    last_seen[token] = time.time()
+    latest_at.setdefault(token, {})[metric] = now
+    last_seen[token] = now
 
     return info["device_id"], device_type, metric, value
 
@@ -141,7 +174,7 @@ def on_message(client, userdata, msg):
     except UnicodeDecodeError:
         return
 
-    result = process_message(msg.topic, payload)
+    result = process_message(msg.topic, payload, retained=bool(msg.retain))
 
     if result is None or _loop is None:
         return

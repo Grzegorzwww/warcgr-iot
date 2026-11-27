@@ -26,14 +26,7 @@ from portal.security import (
     normalize_email,
     verify_password,
 )
-from portal.stats import (
-    daily_consumption,
-    downsample,
-    hourly_consumption,
-    power_stats,
-    temperature_trend,
-    usage_pattern,
-)
+from portal.stats import daily_consumption, downsample, hourly_consumption, temperature_trend
 
 
 load_dotenv()
@@ -195,8 +188,41 @@ def device_view(device: dict) -> dict:
         "online": ingest.is_online(token),
         "last_seen": ingest.last_seen.get(token),
         "latest": ingest.latest.get(token, {}),
+        # ile sekund temu przyszedł każdy odczyt (liczone na serwerze – niezależne od zegara przeglądarki)
+        "latest_age_s": ingest.latest_age(token),
+        "online_timeout_s": ingest.online_timeout(device["device_type"]),
+        "sensor_defaults": type_config.get("sensors", {}),
         "type_label": type_config.get("label", device["device_type"]),
     }
+
+
+MAX_SENSOR_NAME_LENGTH = 24
+
+
+def clean_sensor_names(device_type: str, current: dict, updates: dict) -> dict:
+    """Scala własne nazwy czujników. Pusta nazwa = powrót do domyślnej. Błąd -> ValueError."""
+    sensors = DEVICE_TYPES.get(device_type, {}).get("sensors", {})
+
+    if not sensors:
+        raise ValueError("Ten typ urządzenia nie ma nazwanych czujników")
+
+    names = {k: v for k, v in current.items() if k in sensors}
+
+    for metric, name in updates.items():
+        if metric not in sensors:
+            raise ValueError("Nieznany czujnik")
+
+        name = (name or "").strip()
+
+        if len(name) > MAX_SENSOR_NAME_LENGTH:
+            raise ValueError(f"Nazwa czujnika jest za długa (limit: {MAX_SENSOR_NAME_LENGTH} znaki)")
+
+        if name and name != sensors[metric]:
+            names[metric] = name
+        else:
+            names.pop(metric, None)
+
+    return names
 
 
 # ---------- Konta ----------
@@ -289,6 +315,8 @@ class DeviceUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=40)
     # null = usuń cenę
     price_per_kwh: Optional[float] = Field(default=None, ge=0, le=100)
+    # {metryka: nazwa}; pusta nazwa = nazwa domyślna ("Czujnik 1" itd.)
+    sensor_names: Optional[dict[str, Optional[str]]] = Field(default=None, max_length=10)
 
 
 @app.get("/api/devices")
@@ -343,7 +371,7 @@ async def owned_device(device_id: int, user: dict) -> dict:
 
 @app.patch("/api/devices/{device_id}", dependencies=[Depends(require_csrf)])
 async def update_device(device_id: int, body: DeviceUpdate, user: dict = Depends(current_user)):
-    await owned_device(device_id, user)
+    current = await owned_device(device_id, user)
 
     changes = {}
 
@@ -357,6 +385,14 @@ async def update_device(device_id: int, body: DeviceUpdate, user: dict = Depends
 
     if "price_per_kwh" in body.model_fields_set:
         changes["price_per_kwh"] = body.price_per_kwh
+
+    if "sensor_names" in body.model_fields_set and body.sensor_names is not None:
+        try:
+            changes["sensor_names"] = clean_sensor_names(
+                current["device_type"], current.get("sensor_names") or {}, body.sensor_names,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error))
 
     device = await db.update_device(user["id"], device_id, changes)
 
@@ -433,16 +469,10 @@ async def energy_summary(device: dict, now: datetime) -> dict:
 
     # Pobór w tle: średni pobór w najspokojniejszej godzinie ostatniej doby
     recent = [r for r in rows if datetime.fromisoformat(r["timestamp"]) >= now - timedelta(hours=26)]
-    hourly = hourly_consumption(recent, 24, complete_only=True)
+    hourly = hourly_consumption(recent, 24)
     base_load_w = min(h["kwh"] for h in hourly) * 1000 if len(hourly) >= 6 else None
 
-    pattern = usage_pattern(hourly_consumption(rows, SUMMARY_DAYS * 24, complete_only=True), LOCAL_TZ)
-
-    complete_days = [d for d in days if d["complete"]]
-    busiest_day = max(complete_days, key=lambda d: d["kwh"], default=None)
-
-    power_rows = await db.get_readings(device["id"], "power_w", now - timedelta(hours=24))
-    power = power_stats(power_rows, now)
+    power = await db.get_stats(device["id"], "power_w", now - timedelta(hours=24))
 
     return {
         "device_type": "prad",
@@ -453,15 +483,8 @@ async def energy_summary(device: dict, now: datetime) -> dict:
         "month_forecast_kwh": _rounded(avg_daily * 30 if avg_daily is not None else None, 1),
         "base_load_w": _rounded(base_load_w, 0),
         "power_max_24h": _rounded(power["max"], 0),
-        "power_max_at": power["max_at"],
         "power_avg_24h": _rounded(power["avg"], 0),
         "price_per_kwh": device.get("price_per_kwh"),
-        "insights": {
-            **pattern,
-            "busiest_day": busiest_day,
-            "hours_above_1kw": _rounded(power["hours_above"], 2),
-            "power_bands": power["bands"],
-        },
     }
 
 

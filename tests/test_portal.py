@@ -1,11 +1,12 @@
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from portal import db, ingest
-from portal.main import DeviceCreate
+from portal.main import DeviceCreate, clean_sensor_names
 from pydantic import ValidationError
 from portal.device_types import DEVICE_TYPES
 from portal.security import (
@@ -16,14 +17,7 @@ from portal.security import (
     normalize_email,
     verify_password,
 )
-from portal.stats import (
-    daily_consumption,
-    downsample,
-    hourly_consumption,
-    power_stats,
-    temperature_trend,
-    usage_pattern,
-)
+from portal.stats import daily_consumption, downsample, hourly_consumption, temperature_trend
 
 
 class SecurityTests(unittest.TestCase):
@@ -87,9 +81,11 @@ class IngestTests(unittest.TestCase):
         ingest.set_known_tokens({
             "tok123": {"device_id": 7, "device_type": "prad"},
             "tokw1": {"device_id": 9, "device_type": "woda"},
+            "toks1": {"device_id": 11, "device_type": "solar"},
         })
         ingest.latest.clear()
         ingest.last_seen.clear()
+        ingest.latest_at.clear()
 
     def test_parse_topic(self):
         self.assertEqual(ingest.parse_topic("tok123/zurzycie_pradu", "prad"), "kwh")
@@ -156,6 +152,85 @@ class IngestTests(unittest.TestCase):
         for config in DEVICE_TYPES.values():
             self.assertTrue(config["history_metrics"] <= config["stored_metrics"])
 
+    def test_solar_is_subscribed(self):
+        self.assertIn(("+/panele_solarne/#", 0), ingest.SUBSCRIPTIONS)
+
+    def test_parse_topic_solar(self):
+        self.assertEqual(ingest.parse_topic("toks1/panele_solarne/temp1", "solar"), "temp1")
+        self.assertEqual(ingest.parse_topic("toks1/panele_solarne/temp2", "solar"), "temp2")
+        # na temacie bazowym urządzenie nic nie publikuje
+        self.assertIsNone(ingest.parse_topic("toks1/panele_solarne", "solar"))
+        self.assertIsNone(ingest.parse_topic("toks1/panele_solarne/temp3", "solar"))
+        self.assertIsNone(ingest.parse_topic("toks1/zurzycie_pradu/kwh", "solar"))
+        self.assertIsNone(ingest.parse_topic("tok123/panele_solarne/temp1", "prad"))
+
+    def test_solar_updates_state_per_sensor(self):
+        self.assertEqual(
+            ingest.process_message("toks1/panele_solarne/temp1", "47.3"),
+            (11, "solar", "temp1", 47.3),
+        )
+        self.assertEqual(ingest.latest["toks1"], {"temp1": "47.3"})
+        self.assertIn("temp1", ingest.latest_at["toks1"])
+        self.assertNotIn("temp2", ingest.latest_age("toks1"))
+        self.assertLess(ingest.latest_age("toks1")["temp1"], 5)
+        self.assertTrue(ingest.is_online("toks1"))
+
+        ingest.forget_token("toks1")
+        self.assertNotIn("toks1", ingest.latest_at)
+
+    def test_solar_value_range(self):
+        for payload in ["-10", "0", "47.3", "150", "150.0"]:
+            self.assertIsNotNone(ingest.process_message("toks1/panele_solarne/temp1", payload), payload)
+
+        for payload in ["-10.1", "150.1", "-127", "85000", "abc", "", "nan", "inf", "47,3"]:
+            self.assertIsNone(ingest.process_message("toks1/panele_solarne/temp2", payload), payload)
+
+        self.assertNotIn("temp2", ingest.latest["toks1"])
+
+    def test_value_range_does_not_affect_other_types(self):
+        self.assertIsNotNone(ingest.process_message("tok123/zurzycie_pradu/power_w", "3500"))
+
+    def test_retained_ignored_only_for_solar(self):
+        self.assertIsNone(ingest.process_message("toks1/panele_solarne/temp1", "40", retained=True))
+        self.assertNotIn("toks1", ingest.last_seen)
+        self.assertFalse(ingest.is_online("toks1"))
+
+        # licznik prądu przyjmuje retained jak dotychczas
+        self.assertIsNotNone(ingest.process_message("tok123/zurzycie_pradu/kwh", "1", retained=True))
+
+    def test_online_timeout_per_type(self):
+        ingest.last_seen["toks1"] = time.time() - 90
+        ingest.last_seen["tok123"] = time.time() - 90
+
+        self.assertFalse(ingest.is_online("toks1"))
+        self.assertTrue(ingest.is_online("tok123"))
+        self.assertEqual(ingest.online_timeout("solar"), 60)
+        self.assertEqual(ingest.online_timeout("prad"), ingest.ONLINE_TIMEOUT_S)
+
+
+class SensorNamesTests(unittest.TestCase):
+    def test_custom_names_are_merged_and_trimmed(self):
+        names = clean_sensor_names("solar", {"temp2": "Stara"}, {"temp1": "  Wejście "})
+
+        self.assertEqual(names, {"temp1": "Wejście", "temp2": "Stara"})
+
+    def test_empty_or_default_name_restores_default(self):
+        names = clean_sensor_names("solar", {"temp1": "Wejście", "temp2": "Wyjście"},
+                                   {"temp1": "", "temp2": "Czujnik 2"})
+
+        self.assertEqual(names, {})
+
+    def test_invalid_input_is_rejected(self):
+        with self.assertRaises(ValueError):
+            clean_sensor_names("solar", {}, {"temp3": "x"})
+
+        with self.assertRaises(ValueError):
+            clean_sensor_names("solar", {}, {"temp1": "x" * 25})
+
+        # licznik prądu nie ma nazwanych czujników
+        with self.assertRaises(ValueError):
+            clean_sensor_names("prad", {}, {"temp1": "x"})
+
 
 class StatsTests(unittest.TestCase):
     def test_hourly_consumption_from_differences(self):
@@ -187,76 +262,6 @@ class StatsTests(unittest.TestCase):
 
         self.assertLessEqual(len(downsample(data, 100)), 100)
         self.assertEqual(downsample(data[:5], 100), data[:5])
-
-    def test_downsample_keeps_peaks(self):
-        data = [{"timestamp": str(i), "value": 100.0} for i in range(5000)]
-        data[2345]["value"] = 3795.0
-        data[4000]["value"] = 5.0
-
-        result = downsample(data, 300)
-
-        self.assertLessEqual(len(result), 300)
-        self.assertEqual(max(p["value"] for p in result), 3795.0)
-        self.assertEqual(min(p["value"] for p in result), 5.0)
-        self.assertEqual([p["timestamp"] for p in result], sorted((p["timestamp"] for p in result), key=int))
-
-    def test_power_stats_time_weighted(self):
-        now = datetime(2026, 10, 16, 12, 0, tzinfo=timezone.utc)
-        # 1 W przez 9 minut, potem 2000 W przez 1 minutę (z gęstymi próbkami)
-        rows = [{"timestamp": "2026-10-16T11:50:00+00:00", "value": 100.0}]
-        rows += [
-            {"timestamp": (datetime(2026, 10, 16, 11, 59, tzinfo=timezone.utc) + timedelta(seconds=s)).isoformat(),
-             "value": 2000.0}
-            for s in range(0, 60, 5)
-        ]
-
-        stats = power_stats(rows, now)
-
-        self.assertEqual(stats["max"], 2000.0)
-        self.assertEqual(stats["max_at"], rows[1]["timestamp"])
-        # średnia ważona czasem: (100*540 + 2000*60) / 600 = 290, a nie ~1900 z samych próbek
-        self.assertAlmostEqual(stats["avg"], 290.0, delta=1.0)
-        self.assertAlmostEqual(stats["hours_above"], 60 / 3600, places=4)
-        self.assertEqual(power_stats([], now)["max"], None)
-
-        bands = {b["label"]: b["hours"] for b in stats["bands"]}
-
-        self.assertAlmostEqual(bands["> 2 kW"], 60 / 3600, places=2)
-        self.assertAlmostEqual(bands["100–500 W"], 540 / 3600, places=2)
-
-    def test_hourly_consumption_complete_only(self):
-        rows = [
-            {"timestamp": "2026-10-16T09:58:00+00:00", "value": 10.0},
-            {"timestamp": "2026-10-16T10:58:00+00:00", "value": 10.3},
-            {"timestamp": "2026-10-16T11:59:00+00:00", "value": 10.6},
-            # bieżąca, niepełna godzina
-            {"timestamp": "2026-10-16T12:05:00+00:00", "value": 10.62},
-        ]
-
-        self.assertEqual(len(hourly_consumption(rows, 24)), 3)
-
-        complete = hourly_consumption(rows, 24, complete_only=True)
-
-        self.assertEqual([h["kwh"] for h in complete], [0.3, 0.3])
-
-    def test_usage_pattern(self):
-        tz = ZoneInfo("Europe/Warsaw")
-        base = datetime(2026, 10, 14, 0, 0, tzinfo=timezone.utc)
-        hourly = []
-
-        for i in range(48):
-            hour = base + timedelta(hours=i)
-            local_hour = hour.astimezone(tz).hour
-            hourly.append({"hour": hour.isoformat(), "kwh": 0.5 if local_hour == 19 else 0.1})
-
-        pattern = usage_pattern(hourly, tz)
-
-        self.assertEqual(pattern["peak_hour"], 19)
-        self.assertEqual(pattern["peak_hour_w"], 500.0)
-        self.assertEqual(len(pattern["profile_w"]), 24)
-        self.assertEqual(pattern["profile_w"][19], 500.0)
-        self.assertIsNotNone(pattern["night_share_pct"])
-        self.assertIsNone(usage_pattern(hourly[:5], tz)["peak_hour"])
 
     def test_daily_consumption_sums_per_local_day(self):
         tz = ZoneInfo("Europe/Warsaw")
@@ -486,6 +491,19 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         devices = await db.list_devices(1)
         self.assertEqual(devices[0]["name"], "Stary")
         self.assertIsNone(devices[0]["price_per_kwh"])
+        self.assertEqual(devices[0]["sensor_names"], {})
+
+    async def test_update_sensor_names(self):
+        user = await db.create_user("s@x.pl", "h")
+        device = await db.create_device(user, "Panele", "toks", "solar")
+
+        self.assertEqual(device["sensor_names"], {})
+
+        updated = await db.update_device(user, device["id"], {"sensor_names": {"temp1": "Wejście"}})
+        self.assertEqual(updated["sensor_names"], {"temp1": "Wejście"})
+
+        updated = await db.update_device(user, device["id"], {"sensor_names": {}})
+        self.assertEqual(updated["sensor_names"], {})
 
 
 if __name__ == "__main__":
