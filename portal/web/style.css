@@ -352,9 +352,9 @@ h3::before {
 .hero-card .card-label { color: var(--hero-color, var(--muted)); }
 
 .hero-value {
-    font-family: var(--font-tech);
     font-size: clamp(34px, 10vw, 46px);
-    font-weight: 700;
+    font-weight: 800;
+    letter-spacing: -0.02em;
     line-height: 1.1;
     margin-top: 6px;
     font-variant-numeric: tabular-nums;
@@ -363,7 +363,6 @@ h3::before {
 
 .hero-side { text-align: right; margin-left: auto; }
 .hero-side-value { font-size: 20px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
-.hero-side-value > span:not(.unit) { font-family: var(--font-tech); font-size: 18px; font-weight: 600; }
 .hero-side-value.up { color: var(--energy); }
 .hero-side-value.down { color: var(--water); }
 
@@ -397,9 +396,8 @@ h3::before {
 }
 
 .card-value {
-    font-family: var(--font-tech);
-    font-size: 21px;
-    font-weight: 600;
+    font-size: 24px;
+    font-weight: 700;
     margin-top: 8px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -408,7 +406,6 @@ h3::before {
 .card-sub { color: var(--muted); font-size: 12px; margin-top: 4px; min-height: 16px; }
 
 .unit {
-    font-family: var(--font-body);
     font-size: 13px;
     color: var(--muted);
     font-weight: 500;
