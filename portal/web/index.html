@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#0f172a">
+    <meta name="theme-color" content="#0b1120">
 
     <title>Warcgr – Panel</title>
 
+    <link rel="preload" href="/static/fonts/orbitron.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/static/style.css?v=__V__">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js" defer></script>
@@ -20,10 +21,7 @@
         <span class="brand-logo" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="m12.8 11-2.3 3.5h3l-2.3 3.5"/></svg>
         </span>
-        <div>
-            <h1>Warcgr</h1>
-            <p>Twój dom pod kontrolą</p>
-        </div>
+        <h1 class="brand-name">Warcgr</h1>
     </div>
 
     <div id="user-box" class="user-box" hidden>
@@ -309,9 +307,9 @@
                         </label>
                     </div>
 
-                    <label class="control-label" for="device-name">Nazwa</label>
+                    <label class="control-label" for="device-name">Nazwa <span class="optional">(opcjonalnie)</span></label>
                     <input id="device-name" class="text-input" type="text" maxlength="40"
-                           placeholder="np. Licznik w garażu" autocomplete="off">
+                           placeholder="Licznik prądu" autocomplete="off">
 
                     <p class="error-text" id="device-error" hidden></p>
                     <button type="submit" class="btn btn-primary">Dodaj i podłącz</button>

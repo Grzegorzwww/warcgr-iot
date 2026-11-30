@@ -22,6 +22,9 @@ const SOLAR_RANGES = [1, 24, 168];
 // Typ urządzenia -> klasa CSS koloru (ikony, karty)
 const TYPE_CLASSES = { prad: "energy", woda: "water", solar: "solar" };
 
+// Nazwa nadawana, gdy użytkownik jej nie wpisze
+const DEFAULT_NAMES = { prad: "Licznik prądu", woda: "Temperatura wody", solar: "Panele solarne" };
+
 const RANGE_SELECTORS = {
     prad: "#range-buttons button",
     woda: "#range-buttons-woda button",
@@ -407,6 +410,7 @@ async function refreshDevices() {
         listSignature = signature;
         renderDeviceList();
         renderDeviceSelect();
+        updateNamePlaceholder();
     }
 
     updateStatuses();
@@ -478,10 +482,17 @@ function updateStatuses() {
             return;
         }
 
+        // Pierwsze połączenie w trakcie otwartego kreatora
+        if (device.online && node.dataset.wasOnline === "false") {
+            node.dataset.wasOnline = "true";
+            toast(`„${device.name}” połączone!`);
+        }
+
         node.classList.toggle("done", device.online);
         node.querySelector(".status-text").textContent = device.online
             ? "Urządzenie połączone – dane już spływają!"
             : "Czekam na pierwsze dane z urządzenia…";
+        node.querySelector("button").hidden = !device.online;
     });
 }
 
@@ -503,7 +514,7 @@ function renderDeviceList() {
     list.replaceChildren();
 
     for (const device of devices) {
-        const panel = el("div", "panel device-card");
+        const panel = el("div", `panel device-card ${TYPE_CLASSES[device.device_type] || "energy"}`);
         const openPanel = openPanels.get(device.id);
 
         panel.dataset.deviceCard = String(device.id);
@@ -640,41 +651,47 @@ function buildWizard(device) {
     );
 
     const waiting = el("div", "wizard-status");
+    const goBtn = el("button", "btn btn-primary btn-small", "Zobacz pomiary");
 
-    waiting.append(el("span", "dot"), el("span", "status-text", "--"));
+    goBtn.type = "button";
+    goBtn.hidden = true;
+    goBtn.addEventListener("click", () => showDeviceMeasurements(device.id));
+
+    waiting.append(el("span", "dot"), el("span", "status-text", "--"), goBtn);
     waiting.dataset.wizardStatusFor = String(device.id);
+    waiting.dataset.wasOnline = String(Boolean(device.online));
 
     const note = el("p", "note", "Tryb konfiguracji trwa ok. 3 minuty. Jeśli nie zdążysz, "
         + "odłącz zasilanie i zacznij od kroku 2.");
 
-    // Kod QR: telefon po kroku 3 skanuje ekran komputera, token wpisuje się sam
+    // Kody QR: telefon skanuje ekran komputera – łączy się z Wi-Fi urządzenia i otwiera konfigurację z tokenem
     const qrPanel = el("div", "qr-panel");
-    const qrBtn = el("button", "link-btn", openQr.has(device.id) ? "Ukryj kod QR" : "Pokaż kod QR");
+    const qrBtn = el("button", "link-btn", openQr.has(device.id) ? "Ukryj kody QR" : "Pokaż kody QR");
     const qrBox = el("div");
 
     qrBtn.type = "button";
     qrPanel.append(
-        el("p", "muted small", "Masz portal otwarty na komputerze? Po kroku 3 zeskanuj telefonem kod QR – "
-            + "otworzy stronę urządzenia z już wpisanym tokenem."),
+        el("p", "muted small", "Masz portal otwarty na komputerze? Po kroku 2 zeskanuj telefonem kody QR – "
+            + "pierwszy połączy go z siecią urządzenia, drugi otworzy konfigurację z już wpisanym tokenem."),
         qrBtn,
         qrBox
     );
 
     if (openQr.has(device.id)) {
-        renderQr(qrBox, device.token);
+        renderQrCodes(qrBox, device.token);
     }
 
     qrBtn.addEventListener("click", () => {
         if (openQr.has(device.id)) {
             openQr.delete(device.id);
             qrBox.replaceChildren();
-            qrBtn.textContent = "Pokaż kod QR";
+            qrBtn.textContent = "Pokaż kody QR";
             return;
         }
 
         openQr.add(device.id);
-        renderQr(qrBox, device.token);
-        qrBtn.textContent = "Ukryj kod QR";
+        renderQrCodes(qrBox, device.token);
+        qrBtn.textContent = "Ukryj kody QR";
     });
 
     box.append(steps, waiting, note, qrPanel);
@@ -815,42 +832,105 @@ function buildEditor(device) {
 }
 
 
-function renderQr(box, token) {
-    box.replaceChildren();
-
-    if (typeof qrcode === "undefined") {
-        box.append(el("p", "muted small", "Kod QR niedostępny – użyj tokenu."));
-        return;
-    }
-
+function qrImage(data, alt) {
     const qr = qrcode(0, "M");
 
-    // Strona konfiguracyjna urządzenia przyjmuje ?token=... i sama wpisuje token
-    qr.addData(`http://${SETUP_ADDRESS}/?token=${encodeURIComponent(token)}`);
+    qr.addData(data);
     qr.make();
 
     const img = el("img", "qr");
 
-    img.alt = "Kod QR otwierający konfigurację urządzenia z tokenem";
+    img.alt = alt;
     img.src = qr.createDataURL(6, 4);
-    box.append(img);
+
+    return img;
+}
+
+
+function renderQrCodes(box, token) {
+    box.replaceChildren();
+
+    if (typeof qrcode === "undefined") {
+        box.append(el("p", "muted small", "Kody QR niedostępne – użyj tokenu."));
+        return;
+    }
+
+    const grid = el("div", "qr-grid");
+    const wifi = el("div", "qr-item");
+    const config = el("div", "qr-item");
+
+    // Standardowy format Wi-Fi QR – aparat w Androidzie/iOS proponuje połączenie z siecią
+    wifi.append(
+        el("div", "step-title", "① Połącz z urządzeniem"),
+        qrImage(`WIFI:T:WPA;S:${SETUP_AP_SSID};P:${SETUP_AP_PASS};;`, "Kod QR do połączenia z siecią Wi-Fi urządzenia"),
+        el("p", "muted small", `Sieć ${SETUP_AP_SSID}`)
+    );
+
+    // Strona konfiguracyjna urządzenia przyjmuje ?token=... i sama wpisuje token
+    config.append(
+        el("div", "step-title", "② Otwórz konfigurację"),
+        qrImage(`http://${SETUP_ADDRESS}/?token=${encodeURIComponent(token)}`,
+            "Kod QR otwierający konfigurację urządzenia z tokenem"),
+        el("p", "muted small", "Token wpisze się sam")
+    );
+
+    grid.append(wifi, config);
+    box.append(grid);
+}
+
+
+// Przejście z kreatora prosto do pomiarów danego urządzenia
+function showDeviceMeasurements(deviceId) {
+    selectedId = deviceId;
+    writeStored("selected-device-id", deviceId);
+    openPanels.delete(deviceId);
+    openQr.delete(deviceId);
+    $("device-select").value = String(deviceId);
+    renderDeviceList();
+    renderMeasurements();
+    setView("measure");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+
+function selectedType() {
+    const checked = document.querySelector('input[name="device-type"]:checked');
+
+    return checked ? checked.value : "prad";
+}
+
+
+// Domyślna nazwa bez duplikatów: „Licznik prądu”, „Licznik prądu 2”, …
+function defaultName(deviceType) {
+    const base = DEFAULT_NAMES[deviceType] || "Urządzenie";
+    const taken = new Set(devices.map(d => d.name));
+
+    if (!taken.has(base)) {
+        return base;
+    }
+
+    let n = 2;
+
+    while (taken.has(`${base} ${n}`)) {
+        n += 1;
+    }
+
+    return `${base} ${n}`;
+}
+
+
+function updateNamePlaceholder() {
+    $("device-name").placeholder = defaultName(selectedType());
 }
 
 
 async function addDevice(event) {
     event.preventDefault();
 
-    const name = $("device-name").value.trim();
-    const checked = document.querySelector('input[name="device-type"]:checked');
-    const deviceType = checked ? checked.value : "";
+    const deviceType = selectedType();
+    const name = $("device-name").value.trim() || defaultName(deviceType);
 
     $("device-error").hidden = true;
-
-    if (!name) {
-        $("device-error").textContent = "Podaj nazwę urządzenia";
-        $("device-error").hidden = false;
-        return;
-    }
 
     try {
         const device = await api("/api/devices", {
@@ -862,6 +942,7 @@ async function addDevice(event) {
         openPanels.set(device.id, "wizard");
         toast("Urządzenie dodane – teraz je podłącz");
         await refreshDevices();
+        updateNamePlaceholder();
 
         const card = document.querySelector(`[data-device-card="${device.id}"]`);
 
@@ -1105,9 +1186,27 @@ function initCharts() {
         return;
     }
 
+    Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+
     const muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim();
-    const grid = "rgba(148, 163, 184, 0.15)";
+    const grid = "rgba(148, 163, 184, 0.12)";
     const ticks = { color: muted };
+
+    // Wypełnienie pod linią zanikające ku dołowi
+    const areaFill = hex => context => {
+        const area = context.chart.chartArea;
+
+        if (!area) {
+            return hex + "33";
+        }
+
+        const gradient = context.chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+
+        gradient.addColorStop(0, hex + "66");
+        gradient.addColorStop(1, hex + "00");
+
+        return gradient;
+    };
 
     charts.power = new Chart($("chart-power"), {
         type: "line",
@@ -1116,7 +1215,7 @@ function initCharts() {
                 label: "Moc",
                 data: [],
                 borderColor: "#f97316",
-                backgroundColor: "#f9731633",
+                backgroundColor: areaFill("#f97316"),
                 borderWidth: 2,
                 pointRadius: 0,
                 tension: 0.25,
@@ -1226,7 +1325,7 @@ function initCharts() {
                 label: "Temperatura",
                 data: [],
                 borderColor: "#38bdf8",
-                backgroundColor: "#38bdf833",
+                backgroundColor: areaFill("#38bdf8"),
                 borderWidth: 2,
                 pointRadius: 0,
                 tension: 0.25,
@@ -1581,7 +1680,11 @@ window.addEventListener("DOMContentLoaded", async () => {
 
     $("start-add-btn").addEventListener("click", () => {
         setView("devices");
-        $("device-name").focus();
+        $("device-form").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+
+    document.querySelectorAll('input[name="device-type"]').forEach(input => {
+        input.addEventListener("change", updateNamePlaceholder);
     });
 
     $("not-connected-btn").addEventListener("click", () => {
