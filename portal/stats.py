@@ -131,3 +131,54 @@ def temperature_trend(rows, now: datetime, window_minutes: int = 30):
     slope = sum((x - mean_x) * (y - mean_y) for x, y in points) / var_x
 
     return round(slope, 2)
+
+
+def probe_stats(rows, now: datetime):
+    """Min / średnia / max (z chwilą wystąpienia ekstremum) i trend jednej sondy."""
+    if not rows:
+        return {"count": 0, "min": None, "min_at": None, "avg": None, "max": None, "max_at": None,
+                "trend_per_hour": None}
+
+    lowest = min(rows, key=lambda r: r["value"])
+    highest = max(rows, key=lambda r: r["value"])
+
+    return {
+        "count": len(rows),
+        "min": round(lowest["value"], 1),
+        "min_at": lowest["timestamp"],
+        "avg": round(sum(r["value"] for r in rows) / len(rows), 1),
+        "max": round(highest["value"], 1),
+        "max_at": highest["timestamp"],
+        "trend_per_hour": temperature_trend(rows, now),
+    }
+
+
+def probe_difference(rows_a, rows_b):
+    """Różnica sonda A − sonda B liczona na parach odczytów z tej samej minuty.
+
+    Sondy publikują osobnymi wiadomościami, więc odczyty parujemy po minucie
+    (średnia z odczytów w minucie), a nie po dokładnym znaczniku czasu.
+    """
+    def per_minute(rows):
+        buckets = {}
+
+        for row in rows:
+            buckets.setdefault(row["timestamp"][:16], []).append(row["value"])
+
+        return {minute: sum(v) / len(v) for minute, v in buckets.items()}
+
+    a = per_minute(rows_a)
+    b = per_minute(rows_b)
+    diffs = [(minute, a[minute] - b[minute]) for minute in sorted(a.keys() & b.keys())]
+
+    if not diffs:
+        return {"count": 0, "avg": None, "max_abs": None, "max_abs_at": None}
+
+    peak_minute, peak = max(diffs, key=lambda d: abs(d[1]))
+
+    return {
+        "count": len(diffs),
+        "avg": round(sum(d for _, d in diffs) / len(diffs), 1),
+        "max_abs": round(peak, 1),
+        "max_abs_at": peak_minute,
+    }

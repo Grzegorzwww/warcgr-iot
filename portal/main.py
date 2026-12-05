@@ -26,7 +26,14 @@ from portal.security import (
     normalize_email,
     verify_password,
 )
-from portal.stats import daily_consumption, downsample, hourly_consumption, temperature_trend
+from portal.stats import (
+    daily_consumption,
+    downsample,
+    hourly_consumption,
+    probe_difference,
+    probe_stats,
+    temperature_trend,
+)
 
 
 load_dotenv()
@@ -505,6 +512,22 @@ async def energy_summary(device: dict, now: datetime) -> dict:
     }
 
 
+async def probes_summary(device: dict, now: datetime, hours: int) -> dict:
+    since = now - timedelta(hours=hours)
+    rows = {
+        metric: await db.get_readings(device["id"], metric, since)
+        for metric in ("temp1", "temp2")
+    }
+
+    return {
+        "device_type": "woda",
+        "sensor_count": 2,
+        "hours": hours,
+        "probes": {metric: probe_stats(rows[metric], now) for metric in rows},
+        "diff": probe_difference(rows["temp1"], rows["temp2"]),
+    }
+
+
 async def water_summary(device: dict, now: datetime, hours: int) -> dict:
     stats = await db.get_stats(device["id"], "temperatura", now - timedelta(hours=hours))
     recent = await db.get_readings(device["id"], "temperatura", now - timedelta(minutes=30))
@@ -537,6 +560,9 @@ async def summary(
         return await energy_summary(device, now)
 
     if device["device_type"] == "woda":
+        if device.get("sensor_count") == 2:
+            return await probes_summary(device, now, hours)
+
         return await water_summary(device, now, hours)
 
     raise HTTPException(status_code=400, detail="Niedostępne dla tego typu czujnika")

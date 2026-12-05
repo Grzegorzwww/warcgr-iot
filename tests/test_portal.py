@@ -17,7 +17,14 @@ from portal.security import (
     normalize_email,
     verify_password,
 )
-from portal.stats import daily_consumption, downsample, hourly_consumption, temperature_trend
+from portal.stats import (
+    daily_consumption,
+    downsample,
+    hourly_consumption,
+    probe_difference,
+    probe_stats,
+    temperature_trend,
+)
 
 
 class SecurityTests(unittest.TestCase):
@@ -313,6 +320,41 @@ class StatsTests(unittest.TestCase):
         # 0,1 °C na minutę = 6 °C/h; odczyt sprzed godziny jest poza oknem
         self.assertEqual(temperature_trend(rows, now), 6.0)
         self.assertIsNone(temperature_trend(rows[:2], now))
+
+    def test_probe_stats(self):
+        now = datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {"timestamp": "2026-05-01T08:00:00+00:00", "value": 20.0},
+            {"timestamp": "2026-05-01T10:00:00+00:00", "value": 41.26},
+            {"timestamp": "2026-05-01T11:00:00+00:00", "value": 30.0},
+        ]
+        stats = probe_stats(rows, now)
+
+        self.assertEqual(stats["count"], 3)
+        self.assertEqual(stats["min"], 20.0)
+        self.assertEqual(stats["min_at"], "2026-05-01T08:00:00+00:00")
+        self.assertEqual(stats["max"], 41.3)
+        self.assertEqual(stats["max_at"], "2026-05-01T10:00:00+00:00")
+        self.assertEqual(stats["avg"], 30.4)
+        self.assertIsNone(probe_stats([], now)["max"])
+
+    def test_probe_difference_pairs_by_minute(self):
+        a = [
+            {"timestamp": "2026-05-01T10:00:01+00:00", "value": 50.0},
+            {"timestamp": "2026-05-01T10:01:01+00:00", "value": 60.0},
+            {"timestamp": "2026-05-01T10:02:01+00:00", "value": 99.0},
+        ]
+        b = [
+            {"timestamp": "2026-05-01T10:00:02+00:00", "value": 40.0},
+            {"timestamp": "2026-05-01T10:01:02+00:00", "value": 65.0},
+        ]
+        diff = probe_difference(a, b)
+
+        self.assertEqual(diff["count"], 2)
+        self.assertEqual(diff["avg"], 2.5)
+        self.assertEqual(diff["max_abs"], 10.0)
+        self.assertEqual(diff["max_abs_at"], "2026-05-01T10:00")
+        self.assertIsNone(probe_difference(a, [])["avg"])
 
 
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):

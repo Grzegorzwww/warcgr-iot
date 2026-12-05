@@ -831,3 +831,13 @@ code {
 }
 
 .toast.error { background: var(--bad); color: #fff; }
+
+.stats-table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; font-variant-numeric: tabular-nums; }
+.stats-table th, .stats-table td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--border, rgba(148, 163, 184, 0.15)); }
+.stats-table thead th { color: var(--muted); font-size: 12px; font-weight: 600; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-table tbody th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.stats-table .stat-value { display: block; font-size: 18px; font-weight: 700; }
+.stats-table .stat-value.up { color: var(--energy); }
+.stats-table .stat-value.down { color: var(--water); }
+.stats-table .stat-sub { display: block; color: var(--muted); font-size: 11.5px; }
+.stats-diff { margin-bottom: 0; }

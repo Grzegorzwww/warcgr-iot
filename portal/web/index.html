@@ -248,6 +248,52 @@
                                 <button type="button" id="sensor-names-btn" class="link-btn">Zmień nazwy sond</button>
                             </div>
                         </div>
+
+                        <div class="panel">
+                            <h3>Statystyki <span class="muted small" id="ps-range"></span></h3>
+                            <table class="stats-table">
+                                <thead>
+                                    <tr>
+                                        <th></th>
+                                        <th id="ps-name-temp1">Sonda 1</th>
+                                        <th id="ps-name-temp2">Sonda 2</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <th>Maksimum</th>
+                                        <td><span class="stat-value" id="ps-max-temp1">--</span><span class="stat-sub" id="ps-max-at-temp1"></span></td>
+                                        <td><span class="stat-value" id="ps-max-temp2">--</span><span class="stat-sub" id="ps-max-at-temp2"></span></td>
+                                    </tr>
+                                    <tr>
+                                        <th>Średnio</th>
+                                        <td><span class="stat-value" id="ps-avg-temp1">--</span></td>
+                                        <td><span class="stat-value" id="ps-avg-temp2">--</span></td>
+                                    </tr>
+                                    <tr>
+                                        <th>Minimum</th>
+                                        <td><span class="stat-value" id="ps-min-temp1">--</span><span class="stat-sub" id="ps-min-at-temp1"></span></td>
+                                        <td><span class="stat-value" id="ps-min-temp2">--</span><span class="stat-sub" id="ps-min-at-temp2"></span></td>
+                                    </tr>
+                                    <tr>
+                                        <th>Trend (30 min)</th>
+                                        <td><span class="stat-value" id="ps-trend-temp1">--</span></td>
+                                        <td><span class="stat-value" id="ps-trend-temp2">--</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                            <div class="cards two stats-diff">
+                                <div class="card">
+                                    <div class="card-label">Średnia różnica</div>
+                                    <div class="card-value"><span id="pd-avg">--</span><span class="unit">°C</span></div>
+                                </div>
+                                <div class="card">
+                                    <div class="card-label">Największa różnica</div>
+                                    <div class="card-value"><span id="pd-max">--</span><span class="unit">°C</span></div>
+                                    <div class="card-sub" id="pd-max-at"></div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="segmented small" id="range-buttons-woda">

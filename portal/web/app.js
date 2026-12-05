@@ -1158,6 +1158,8 @@ function renderWaterProbes(device) {
 
     $("s-diff-label").textContent = `Różnica: ${sensorName(device, "temp1")} − ${sensorName(device, "temp2")}`;
 
+    renderProbeSummary(device);
+
     if (fresh.temp1 !== null && fresh.temp2 !== null) {
         const diff = Math.round((fresh.temp1 - fresh.temp2) * 10) / 10;
 
@@ -1165,6 +1167,67 @@ function renderWaterProbes(device) {
     } else {
         $("s-diff").textContent = "--";
     }
+}
+
+
+function momentText(ts, hours) {
+    const ms = parseTime(ts);
+
+    if (isNaN(ms)) {
+        return "";
+    }
+
+    const d = new Date(ms);
+    const time = d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+
+    if (hours <= 24) {
+        return `o ${time}`;
+    }
+
+    return `${d.toLocaleDateString("pl-PL", { day: "2-digit", month: "2-digit" })}, ${time}`;
+}
+
+
+function renderProbeSummary(device) {
+    const summary = summaries.get(device.id);
+    const valid = summary && summary.device_type === "woda" && summary.probes;
+    const hours = valid ? summary.hours : rangeHours.woda;
+
+    $("ps-range").textContent = `z ostatnich ${hours} h`;
+
+    for (const metric of WATER_PROBES) {
+        const stats = valid ? summary.probes[metric] : null;
+        const trend = stats ? stats.trend_per_hour : null;
+        const trendNode = $(`ps-trend-${metric}`);
+
+        $(`ps-name-${metric}`).textContent = sensorName(device, metric);
+
+        for (const key of ["max", "avg", "min"]) {
+            $(`ps-${key}-${metric}`).textContent = stats ? fmt(stats[key], 1) : "--";
+        }
+
+        for (const key of ["max", "min"]) {
+            $(`ps-${key}-at-${metric}`).textContent = stats ? momentText(stats[`${key}_at`], hours) : "";
+        }
+
+        trendNode.classList.remove("up", "down");
+
+        if (!isNumber(trend)) {
+            trendNode.textContent = "--";
+        } else if (Math.abs(trend) < 0.3) {
+            trendNode.textContent = "→ stała";
+        } else {
+            trendNode.textContent = `${trend > 0 ? "↑" : "↓"} ${fmt(Math.abs(trend), 1)} °C/h`;
+            trendNode.classList.add(trend > 0 ? "up" : "down");
+        }
+    }
+
+    const diff = valid ? summary.diff : null;
+    const signed = value => (isNumber(value) ? (Number(value) > 0 ? "+" : "") + fmt(value, 1) : "--");
+
+    $("pd-avg").textContent = diff ? signed(diff.avg) : "--";
+    $("pd-max").textContent = diff ? signed(diff.max_abs) : "--";
+    $("pd-max-at").textContent = diff && diff.max_abs_at ? momentText(diff.max_abs_at + ":00Z", hours) : "";
 }
 
 
@@ -1624,13 +1687,18 @@ async function loadProbesChart(device) {
     const hours = rangeHours.woda;
 
     try {
-        const results = await Promise.all(WATER_PROBES.map(metric =>
-            api(`/api/devices/${id}/history?metric=${metric}&hours=${hours}`)
-        ));
+        const [summary, ...results] = await Promise.all([
+            api(`/api/devices/${id}/summary?hours=${hours}`),
+            ...WATER_PROBES.map(metric =>
+                api(`/api/devices/${id}/history?metric=${metric}&hours=${hours}`)
+            ),
+        ]);
 
         if (id !== selectedId) {
             return;
         }
+
+        summaries.set(id, summary);
 
         const current = currentDevice() || device;
         const now = Date.now();
@@ -1667,6 +1735,7 @@ async function loadProbesChart(device) {
         charts.probes.options.scales.x.ticks.callback = v => formatTick(v, hours);
         charts.probes.update();
         setEmpty(charts.probes, total === 0);
+        renderProbeSummary(current);
 
     } catch (error) {
         if (error.status === 401) {
