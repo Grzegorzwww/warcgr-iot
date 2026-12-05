@@ -14,21 +14,19 @@ const WATER_TILES = {
     temperatura: ["m-temp", 1]
 };
 
-// Panele solarne: dwa czujniki temperatury (metryki z portal/device_types.py)
-const SOLAR_SENSORS = ["temp1", "temp2"];
-const SOLAR_COLORS = { temp1: "#f97316", temp2: "#38bdf8" };
-const SOLAR_RANGES = [1, 24, 168];
+// Temperatura wody z dwiema sondami: <token>/temperatura_wody/temp1|temp2 (portal/device_types.py)
+const WATER_PROBES = ["temp1", "temp2"];
+const PROBE_COLORS = { temp1: "#f97316", temp2: "#38bdf8" };
 
 // Typ urządzenia -> klasa CSS koloru (ikony, karty)
-const TYPE_CLASSES = { prad: "energy", woda: "water", solar: "solar" };
+const TYPE_CLASSES = { prad: "energy", woda: "water" };
 
 // Nazwa nadawana, gdy użytkownik jej nie wpisze
-const DEFAULT_NAMES = { prad: "Licznik prądu", woda: "Temperatura wody", solar: "Panele solarne" };
+const DEFAULT_NAMES = { prad: "Licznik prądu", woda: "Temperatura wody" };
 
 const RANGE_SELECTORS = {
     prad: "#range-buttons button",
-    woda: "#range-buttons-woda button",
-    solar: "#range-buttons-solar button"
+    woda: "#range-buttons-woda button"
 };
 
 // Dane z firmware (patrz licznik_gazu_esp32: Configuration.hpp)
@@ -38,7 +36,7 @@ const SETUP_ADDRESS = "192.168.4.1";
 
 let devices = [];
 let selectedId = null;
-let rangeHours = { prad: 24, woda: 24, solar: 24 };
+let rangeHours = { prad: 24, woda: 24 };
 let listSignature = "";
 let authMode = "login";
 let currentUserKey = "anonymous";
@@ -175,8 +173,7 @@ function statusInfo(device) {
 
 const ICONS = {
     prad: "M13 2 4 14h7l-1 8 9-12h-7l1-8z",
-    woda: "M12 2.5S6 9.1 6 13.5a6 6 0 0 0 12 0c0-4.4-6-11-6-11z",
-    solar: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+    woda: "M12 2.5S6 9.1 6 13.5a6 6 0 0 0 12 0c0-4.4-6-11-6-11z"
 };
 
 function icon(name) {
@@ -288,10 +285,6 @@ function showApp(email) {
 
     rangeHours.prad = Number(readStored("range-prad", 24));
     rangeHours.woda = Number(readStored("range-woda", 24));
-
-    const solarRange = Number(readStored("range-solar", 24));
-
-    rangeHours.solar = SOLAR_RANGES.includes(solarRange) ? solarRange : 24;
 
     refreshDevices();
     clearInterval(statusTimer);
@@ -729,6 +722,31 @@ function buildEditor(device) {
 
     form.append(nameLabel, nameInput);
 
+    let countSelect = null;
+
+    if (device.device_type === "woda") {
+        const countId = `edit-count-${device.id}`;
+        const countLabel = el("label", "control-label", "Liczba sond temperatury");
+
+        countSelect = el("select", "text-input");
+        countLabel.htmlFor = countId;
+        countSelect.id = countId;
+
+        for (const n of [1, 2]) {
+            const option = el("option", "", n === 1 ? "Jedna sonda" : "Dwie sondy");
+
+            option.value = String(n);
+            countSelect.append(option);
+        }
+
+        countSelect.value = String(device.sensor_count || 1);
+        form.append(
+            countLabel,
+            countSelect,
+            el("p", "muted small", "Ustawienie musi zgadzać się z ustawieniem w urządzeniu.")
+        );
+    }
+
     let priceInput = null;
 
     if (device.device_type === "prad") {
@@ -749,12 +767,12 @@ function buildEditor(device) {
         );
     }
 
-    // Panele solarne: własne nazwy czujników (puste = nazwa domyślna)
+    // Czujnik z dwiema sondami: własne nazwy sond (puste = nazwa domyślna)
     const sensorInputs = {};
 
     for (const metric of Object.keys(device.sensor_defaults || {})) {
         const inputId = `edit-${metric}-${device.id}`;
-        const label = el("label", "control-label", `Nazwa czujnika ${metric.replace("temp", "")} (${metric})`);
+        const label = el("label", "control-label", `Nazwa sondy ${metric.replace("temp", "")}`);
         const input = el("input", "text-input");
 
         label.htmlFor = inputId;
@@ -801,6 +819,10 @@ function buildEditor(device) {
             }
 
             body.price_per_kwh = price;
+        }
+
+        if (countSelect && Number(countSelect.value) !== (device.sensor_count || 1)) {
+            body.sensor_count = Number(countSelect.value);
         }
 
         if (Object.keys(sensorInputs).length) {
@@ -900,6 +922,18 @@ function selectedType() {
 }
 
 
+function selectedSensorCount() {
+    const checked = document.querySelector('input[name="sensor-count"]:checked');
+
+    return selectedType() === "woda" && checked ? Number(checked.value) : 1;
+}
+
+
+function updateSensorCountField() {
+    $("sensor-count-field").hidden = selectedType() !== "woda";
+}
+
+
 // Domyślna nazwa bez duplikatów: „Licznik prądu”, „Licznik prądu 2”, …
 function defaultName(deviceType) {
     const base = DEFAULT_NAMES[deviceType] || "Urządzenie";
@@ -935,7 +969,7 @@ async function addDevice(event) {
     try {
         const device = await api("/api/devices", {
             method: "POST",
-            body: JSON.stringify({ name, device_type: deviceType })
+            body: JSON.stringify({ name, device_type: deviceType, sensor_count: selectedSensorCount() })
         });
 
         $("device-name").value = "";
@@ -1002,18 +1036,21 @@ function renderMeasurements() {
     $("not-connected").hidden = Boolean(device.online || device.last_seen);
 
     const isWater = device.device_type === "woda";
-    const isSolar = device.device_type === "solar";
+    const isDual = isWater && device.sensor_count === 2;
 
-    $("measure-prad").hidden = isWater || isSolar;
+    $("measure-prad").hidden = isWater;
     $("measure-woda").hidden = !isWater;
-    $("measure-solar").hidden = !isSolar;
+    $("water-single").hidden = isDual;
+    $("water-dual").hidden = !isDual;
+    $("panel-temperature").hidden = isDual;
+    $("panel-sensors").hidden = !isDual;
 
     syncRangeButtons(device.device_type);
 
     const latest = device.latest || {};
 
-    if (isSolar) {
-        renderSolar(device);
+    if (isDual) {
+        renderWaterProbes(device);
         return;
     }
 
@@ -1070,13 +1107,13 @@ function ageText(seconds) {
 }
 
 
-function renderSolar(device) {
+function renderWaterProbes(device) {
     const latest = device.latest || {};
     const ages = device.latest_age_s || {};
     const timeout = Number(device.online_timeout_s) || 60;
     const fresh = {};
 
-    for (const metric of SOLAR_SENSORS) {
+    for (const metric of WATER_PROBES) {
         const age = ages[metric];
         const hasValue = isNumber(latest[metric]) && isNumber(age);
         // Odczyt starszy niż timeout nie jest pokazywany jako bieżący
@@ -1358,14 +1395,14 @@ function initCharts() {
         }
     });
 
-    charts.solar = new Chart($("chart-solar"), {
+    charts.probes = new Chart($("chart-sensors"), {
         type: "line",
         data: {
-            datasets: SOLAR_SENSORS.map(metric => ({
+            datasets: WATER_PROBES.map(metric => ({
                 label: metric,
                 data: [],
-                borderColor: SOLAR_COLORS[metric],
-                backgroundColor: SOLAR_COLORS[metric],
+                borderColor: PROBE_COLORS[metric],
+                backgroundColor: PROBE_COLORS[metric],
                 borderWidth: 2,
                 pointRadius: 0,
                 tension: 0.25
@@ -1389,7 +1426,7 @@ function initCharts() {
             scales: {
                 x: {
                     type: "linear",
-                    ticks: { ...ticks, maxTicksLimit: 5, maxRotation: 0, callback: v => formatTick(v, rangeHours.solar) },
+                    ticks: { ...ticks, maxTicksLimit: 5, maxRotation: 0, callback: v => formatTick(v, rangeHours.woda) },
                     grid: { color: grid }
                 },
                 y: { grace: "10%", ticks, grid: { color: grid } }
@@ -1445,9 +1482,7 @@ async function loadCharts() {
     }
 
     if (device.device_type === "woda") {
-        await loadWaterChart(device);
-    } else if (device.device_type === "solar") {
-        await loadSolarChart(device);
+        await (device.sensor_count === 2 ? loadProbesChart(device) : loadWaterChart(device));
     } else {
         await loadPowerCharts(device);
     }
@@ -1558,16 +1593,16 @@ async function loadWaterChart(device) {
 }
 
 
-async function loadSolarChart(device) {
-    if (!charts.solar) {
+async function loadProbesChart(device) {
+    if (!charts.probes) {
         return;
     }
 
     const id = device.id;
-    const hours = rangeHours.solar;
+    const hours = rangeHours.woda;
 
     try {
-        const results = await Promise.all(SOLAR_SENSORS.map(metric =>
+        const results = await Promise.all(WATER_PROBES.map(metric =>
             api(`/api/devices/${id}/history?metric=${metric}&hours=${hours}`)
         ));
 
@@ -1581,7 +1616,7 @@ async function loadSolarChart(device) {
         const gapMs = Math.max(2 * 60 * 1000, 3 * hours * 3600 * 1000 / 300);
         let total = 0;
 
-        SOLAR_SENSORS.forEach((metric, index) => {
+        WATER_PROBES.forEach((metric, index) => {
             const points = [];
 
             for (const p of results[index].data) {
@@ -1601,21 +1636,21 @@ async function loadSolarChart(device) {
             }
 
             total += points.length;
-            charts.solar.data.datasets[index].data = points;
-            charts.solar.data.datasets[index].label = sensorName(current, metric);
+            charts.probes.data.datasets[index].data = points;
+            charts.probes.data.datasets[index].label = sensorName(current, metric);
         });
 
-        charts.solar.options.scales.x.min = now - hours * 3600 * 1000;
-        charts.solar.options.scales.x.max = now;
-        charts.solar.options.scales.x.ticks.callback = v => formatTick(v, hours);
-        charts.solar.update();
-        setEmpty(charts.solar, total === 0);
+        charts.probes.options.scales.x.min = now - hours * 3600 * 1000;
+        charts.probes.options.scales.x.max = now;
+        charts.probes.options.scales.x.ticks.callback = v => formatTick(v, hours);
+        charts.probes.update();
+        setEmpty(charts.probes, total === 0);
 
     } catch (error) {
         if (error.status === 401) {
             showAuth();
         } else {
-            console.error("Błąd pobierania wykresu paneli:", error);
+            console.error("Błąd pobierania wykresu sond:", error);
         }
     }
 }
@@ -1656,17 +1691,6 @@ window.addEventListener("DOMContentLoaded", async () => {
         });
     });
 
-    const rangeButtonsSolar = document.querySelectorAll("#range-buttons-solar button");
-
-    rangeButtonsSolar.forEach(btn => {
-        btn.addEventListener("click", () => {
-            rangeHours.solar = Number(btn.dataset.hours);
-            writeStored("range-solar", rangeHours.solar);
-            rangeButtonsSolar.forEach(b => b.classList.toggle("active", b === btn));
-            loadCharts();
-        });
-    });
-
     $("device-select").addEventListener("change", event => {
         selectedId = Number(event.target.value);
         writeStored("selected-device-id", selectedId);
@@ -1684,7 +1708,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     });
 
     document.querySelectorAll('input[name="device-type"]').forEach(input => {
-        input.addEventListener("change", updateNamePlaceholder);
+        input.addEventListener("change", () => {
+            updateSensorCountField();
+            updateNamePlaceholder();
+        });
     });
 
     $("not-connected-btn").addEventListener("click", () => {
@@ -1705,6 +1732,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         }
     });
 
+    updateSensorCountField();
     setAuthMode("login");
 
     try {

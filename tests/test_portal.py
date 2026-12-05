@@ -81,7 +81,7 @@ class IngestTests(unittest.TestCase):
         ingest.set_known_tokens({
             "tok123": {"device_id": 7, "device_type": "prad"},
             "tokw1": {"device_id": 9, "device_type": "woda"},
-            "toks1": {"device_id": 11, "device_type": "solar"},
+            "toks1": {"device_id": 11, "device_type": "woda"},
         })
         ingest.latest.clear()
         ingest.last_seen.clear()
@@ -152,22 +152,21 @@ class IngestTests(unittest.TestCase):
         for config in DEVICE_TYPES.values():
             self.assertTrue(config["history_metrics"] <= config["stored_metrics"])
 
-    def test_solar_is_subscribed(self):
-        self.assertIn(("+/panele_solarne/#", 0), ingest.SUBSCRIPTIONS)
+    def test_water_is_subscribed_with_subtopics(self):
+        self.assertIn(("+/temperatura_wody", 0), ingest.SUBSCRIPTIONS)
+        self.assertIn(("+/temperatura_wody/#", 0), ingest.SUBSCRIPTIONS)
 
-    def test_parse_topic_solar(self):
-        self.assertEqual(ingest.parse_topic("toks1/panele_solarne/temp1", "solar"), "temp1")
-        self.assertEqual(ingest.parse_topic("toks1/panele_solarne/temp2", "solar"), "temp2")
-        # na temacie bazowym urządzenie nic nie publikuje
-        self.assertIsNone(ingest.parse_topic("toks1/panele_solarne", "solar"))
-        self.assertIsNone(ingest.parse_topic("toks1/panele_solarne/temp3", "solar"))
-        self.assertIsNone(ingest.parse_topic("toks1/zurzycie_pradu/kwh", "solar"))
-        self.assertIsNone(ingest.parse_topic("tok123/panele_solarne/temp1", "prad"))
+    def test_parse_topic_two_probes(self):
+        self.assertEqual(ingest.parse_topic("toks1/temperatura_wody/temp1", "woda"), "temp1")
+        self.assertEqual(ingest.parse_topic("toks1/temperatura_wody/temp2", "woda"), "temp2")
+        self.assertIsNone(ingest.parse_topic("toks1/temperatura_wody/temp3", "woda"))
+        self.assertIsNone(ingest.parse_topic("toks1/zurzycie_pradu/kwh", "woda"))
+        self.assertIsNone(ingest.parse_topic("tok123/temperatura_wody/temp1", "prad"))
 
-    def test_solar_updates_state_per_sensor(self):
+    def test_two_probes_update_state_per_sensor(self):
         self.assertEqual(
-            ingest.process_message("toks1/panele_solarne/temp1", "47.3"),
-            (11, "solar", "temp1", 47.3),
+            ingest.process_message("toks1/temperatura_wody/temp1", "47.3"),
+            (11, "woda", "temp1", 47.3),
         )
         self.assertEqual(ingest.latest["toks1"], {"temp1": "47.3"})
         self.assertIn("temp1", ingest.latest_at["toks1"])
@@ -178,20 +177,20 @@ class IngestTests(unittest.TestCase):
         ingest.forget_token("toks1")
         self.assertNotIn("toks1", ingest.latest_at)
 
-    def test_solar_value_range(self):
+    def test_water_value_range(self):
         for payload in ["-10", "0", "47.3", "150", "150.0"]:
-            self.assertIsNotNone(ingest.process_message("toks1/panele_solarne/temp1", payload), payload)
+            self.assertIsNotNone(ingest.process_message("toks1/temperatura_wody/temp1", payload), payload)
 
         for payload in ["-10.1", "150.1", "-127", "85000", "abc", "", "nan", "inf", "47,3"]:
-            self.assertIsNone(ingest.process_message("toks1/panele_solarne/temp2", payload), payload)
+            self.assertIsNone(ingest.process_message("toks1/temperatura_wody/temp2", payload), payload)
 
         self.assertNotIn("temp2", ingest.latest["toks1"])
 
     def test_value_range_does_not_affect_other_types(self):
         self.assertIsNotNone(ingest.process_message("tok123/zurzycie_pradu/power_w", "3500"))
 
-    def test_retained_ignored_only_for_solar(self):
-        self.assertIsNone(ingest.process_message("toks1/panele_solarne/temp1", "40", retained=True))
+    def test_retained_ignored_only_for_water(self):
+        self.assertIsNone(ingest.process_message("toks1/temperatura_wody", "40", retained=True))
         self.assertNotIn("toks1", ingest.last_seen)
         self.assertFalse(ingest.is_online("toks1"))
 
@@ -204,28 +203,28 @@ class IngestTests(unittest.TestCase):
 
         self.assertFalse(ingest.is_online("toks1"))
         self.assertTrue(ingest.is_online("tok123"))
-        self.assertEqual(ingest.online_timeout("solar"), 60)
+        self.assertEqual(ingest.online_timeout("woda"), 60)
         self.assertEqual(ingest.online_timeout("prad"), ingest.ONLINE_TIMEOUT_S)
 
 
 class SensorNamesTests(unittest.TestCase):
     def test_custom_names_are_merged_and_trimmed(self):
-        names = clean_sensor_names("solar", {"temp2": "Stara"}, {"temp1": "  Wejście "})
+        names = clean_sensor_names("woda", {"temp2": "Stara"}, {"temp1": "  Wejście "})
 
         self.assertEqual(names, {"temp1": "Wejście", "temp2": "Stara"})
 
     def test_empty_or_default_name_restores_default(self):
-        names = clean_sensor_names("solar", {"temp1": "Wejście", "temp2": "Wyjście"},
-                                   {"temp1": "", "temp2": "Czujnik 2"})
+        names = clean_sensor_names("woda", {"temp1": "Wejście", "temp2": "Wyjście"},
+                                   {"temp1": "", "temp2": "Sonda 2"})
 
         self.assertEqual(names, {})
 
     def test_invalid_input_is_rejected(self):
         with self.assertRaises(ValueError):
-            clean_sensor_names("solar", {}, {"temp3": "x"})
+            clean_sensor_names("woda", {}, {"temp3": "x"})
 
         with self.assertRaises(ValueError):
-            clean_sensor_names("solar", {}, {"temp1": "x" * 25})
+            clean_sensor_names("woda", {}, {"temp1": "x" * 25})
 
         # licznik prądu nie ma nazwanych czujników
         with self.assertRaises(ValueError):
@@ -493,9 +492,20 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(devices[0]["price_per_kwh"])
         self.assertEqual(devices[0]["sensor_names"], {})
 
+    async def test_init_db_migrates_probe_devices_to_water_with_two_sensors(self):
+        user = await db.create_user("m@x.pl", "h")
+        legacy = await db.create_device(user, "Stary", "tok-leg", "sondy")
+        water = await db.create_device(user, "Woda", "tok-w", "woda")
+
+        await db.init_db()
+
+        migrated = await db.get_device(user, legacy["id"])
+        self.assertEqual((migrated["device_type"], migrated["sensor_count"]), ("woda", 2))
+        self.assertEqual((await db.get_device(user, water["id"]))["sensor_count"], 1)
+
     async def test_update_sensor_names(self):
         user = await db.create_user("s@x.pl", "h")
-        device = await db.create_device(user, "Panele", "toks", "solar")
+        device = await db.create_device(user, "Basen", "toks", "woda", 2)
 
         self.assertEqual(device["sensor_names"], {})
 

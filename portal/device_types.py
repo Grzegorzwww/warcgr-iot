@@ -35,34 +35,24 @@ DEVICE_TYPES = {
     },
     "woda": {
         "label": "Temperatura wody",
-        # Topic: <token>/temperatura_wody[/<metryka>]  (bez metryki = "temperatura")
+        # Topic: <token>/temperatura_wody            - 1 sonda (metryka "temperatura")
+        #        <token>/temperatura_wody/temp1|temp2 - 2 sondy (kolumna devices.sensor_count)
         "topic": "temperatura_wody",
         "default_metric": "temperatura",
-        "metrics": {"temperatura"},
-        "stored_metrics": {"temperatura"},
-        "history_metrics": {"temperatura"},
+        "metrics": {"temperatura", "temp1", "temp2"},
+        "stored_metrics": {"temperatura", "temp1", "temp2"},
+        "history_metrics": {"temperatura", "temp1", "temp2"},
         "hourly_metric": None,
         "ranges_hours": [1, 3, 24, 72],
-    },
-    "solar": {
-        "label": "Panele solarne",
-        # Topic: <token>/panele_solarne/<temp1|temp2>; na samym temacie bazowym
-        # urządzenie nic nie publikuje, więc nie ma metryki domyślnej.
-        "topic": "panele_solarne",
-        "default_metric": None,
-        "metrics": {"temp1", "temp2"},
-        "stored_metrics": {"temp1", "temp2"},
-        "history_metrics": {"temp1", "temp2"},
-        "hourly_metric": None,
-        "ranges_hours": [1, 24, 168],
-        # Opcjonalne pola (inne typy ich nie mają i działają jak dotąd):
-        # odczyty spoza zakresu są odrzucane (LM35, °C)
+        # Odczyty spoza zakresu są odrzucane (°C)
         "value_range": (-10.0, 150.0),
         # urządzenie publikuje co ~15 s – po minucie ciszy jest offline
         "online_timeout_s": 60,
         # wiadomości retained to stare odczyty z brokera, nie bieżące dane
         "ignore_retained": True,
-        # metryka -> domyślna nazwa czujnika (użytkownik może ją zmienić)
-        "sensors": {"temp1": "Czujnik 1", "temp2": "Czujnik 2"},
+        # metryka -> domyślna nazwa sondy (użytkownik może ją zmienić);
+        # używane tylko dla urządzeń z dwiema sondami
+        "sensors": {"temp1": "Sonda 1", "temp2": "Sonda 2"},
+        "max_sensors": 2,
     },
 }

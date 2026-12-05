@@ -191,7 +191,8 @@ def device_view(device: dict) -> dict:
         # ile sekund temu przyszedł każdy odczyt (liczone na serwerze – niezależne od zegara przeglądarki)
         "latest_age_s": ingest.latest_age(token),
         "online_timeout_s": ingest.online_timeout(device["device_type"]),
-        "sensor_defaults": type_config.get("sensors", {}),
+        # nazwy czujników mają sens tylko przy więcej niż jednym czujniku
+        "sensor_defaults": type_config.get("sensors", {}) if device.get("sensor_count", 1) > 1 else {},
         "type_label": type_config.get("label", device["device_type"]),
     }
 
@@ -309,6 +310,8 @@ class DeviceCreate(BaseModel):
     # Wymagane celowo: brak pola nie może po cichu oznaczać typu "prad"
     # (np. stary, zbuforowany frontend sprzed dodania wyboru typu).
     device_type: str = Field(max_length=20)
+    # Liczba czujników temperatury (tylko typ "woda": 1 lub 2)
+    sensor_count: int = Field(default=1, ge=1, le=2)
 
 
 class DeviceUpdate(BaseModel):
@@ -317,6 +320,7 @@ class DeviceUpdate(BaseModel):
     price_per_kwh: Optional[float] = Field(default=None, ge=0, le=100)
     # {metryka: nazwa}; pusta nazwa = nazwa domyślna ("Czujnik 1" itd.)
     sensor_names: Optional[dict[str, Optional[str]]] = Field(default=None, max_length=10)
+    sensor_count: Optional[int] = Field(default=None, ge=1, le=2)
 
 
 @app.get("/api/devices")
@@ -336,13 +340,18 @@ async def add_device(body: DeviceCreate, user: dict = Depends(current_user)):
     if body.device_type not in DEVICE_TYPES:
         raise HTTPException(status_code=400, detail="Nieznany typ czujnika")
 
+    if body.sensor_count > DEVICE_TYPES[body.device_type].get("max_sensors", 1):
+        raise HTTPException(status_code=400, detail="Ten typ urządzenia ma tylko jeden czujnik")
+
     if await db.count_devices(user["id"]) >= MAX_DEVICES_PER_USER:
         raise HTTPException(
             status_code=400,
             detail=f"Maksymalna liczba urządzeń: {MAX_DEVICES_PER_USER}",
         )
 
-    device = await db.create_device(user["id"], name, new_device_token(), body.device_type)
+    device = await db.create_device(
+        user["id"], name, new_device_token(), body.device_type, body.sensor_count,
+    )
     ingest.register_token(device["token"], device["id"], device["device_type"])
 
     return device_view(device)
@@ -385,6 +394,14 @@ async def update_device(device_id: int, body: DeviceUpdate, user: dict = Depends
 
     if "price_per_kwh" in body.model_fields_set:
         changes["price_per_kwh"] = body.price_per_kwh
+
+    if "sensor_count" in body.model_fields_set and body.sensor_count is not None:
+        max_sensors = DEVICE_TYPES.get(current["device_type"], {}).get("max_sensors", 1)
+
+        if body.sensor_count > max_sensors:
+            raise HTTPException(status_code=400, detail="Ten typ urządzenia ma tylko jeden czujnik")
+
+        changes["sensor_count"] = body.sensor_count
 
     if "sensor_names" in body.model_fields_set and body.sensor_names is not None:
         try:

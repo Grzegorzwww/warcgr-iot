@@ -40,6 +40,17 @@ async def _ensure_column(db, table: str, column: str, ddl: str):
         await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
+async def _migrate_probe_devices(db):
+    """Dawne typy "solar"/"sondy" (2 czujniki temp.) -> "woda" z sensor_count = 2.
+
+    Metryki (temp1/temp2) i nazwy sond zostają bez zmian.
+    """
+    await db.execute(
+        "UPDATE devices SET device_type = 'woda', sensor_count = 2 "
+        "WHERE device_type IN ('solar', 'sondy')"
+    )
+
+
 async def init_db():
     async with _db() as db:
         await db.execute("""
@@ -78,6 +89,9 @@ async def init_db():
         await _ensure_column(db, "devices", "price_per_kwh", "REAL")
         # Własne nazwy czujników jako JSON {metryka: nazwa} (NULL = nazwy domyślne)
         await _ensure_column(db, "devices", "sensor_names", "TEXT")
+        # Liczba czujników temperatury w urządzeniu (1 lub 2; tylko typ "woda")
+        await _ensure_column(db, "devices", "sensor_count", "INTEGER NOT NULL DEFAULT 1")
+
 
         await db.execute("""
             CREATE TABLE IF NOT EXISTS readings (
@@ -93,6 +107,8 @@ async def init_db():
             CREATE INDEX IF NOT EXISTS idx_readings_device_metric_ts
             ON readings(device_id, metric, timestamp)
         """)
+
+        await _migrate_probe_devices(db)
 
         await db.commit()
 
@@ -172,7 +188,7 @@ async def delete_session(token_hash: str):
 
 # ---------- Urządzenia ----------
 
-_DEVICE_COLUMNS = "id, name, token, device_type, created_at, price_per_kwh, sensor_names"
+_DEVICE_COLUMNS = "id, name, token, device_type, created_at, price_per_kwh, sensor_names, sensor_count"
 
 
 def _load_sensor_names(raw) -> dict:
@@ -199,6 +215,7 @@ def _device_row(row) -> dict:
         "created_at": row[4],
         "price_per_kwh": row[5],
         "sensor_names": _load_sensor_names(row[6]),
+        "sensor_count": row[7],
     }
 
 
@@ -240,7 +257,7 @@ async def get_device(user_id: int, device_id: int):
 
 async def update_device(user_id: int, device_id: int, changes: dict):
     """Zmienia nazwę, cenę i/lub nazwy czujników. Zwraca zaktualizowane urządzenie albo None."""
-    allowed = {"name", "price_per_kwh", "sensor_names"}
+    allowed = {"name", "price_per_kwh", "sensor_names", "sensor_count"}
     fields = [key for key in changes if key in allowed]
 
     def stored(key):
@@ -276,13 +293,13 @@ async def count_devices(user_id: int) -> int:
     return row[0]
 
 
-async def create_device(user_id: int, name: str, token: str, device_type: str):
+async def create_device(user_id: int, name: str, token: str, device_type: str, sensor_count: int = 1):
     created_at = _now().isoformat()
 
     async with _db() as db:
         cursor = await db.execute(
-            "INSERT INTO devices (user_id, name, token, device_type, created_at) VALUES (?, ?, ?, ?, ?)",
-            (user_id, name, token, device_type, created_at),
+            "INSERT INTO devices (user_id, name, token, device_type, created_at, sensor_count) VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, name, token, device_type, created_at, sensor_count),
         )
         await db.commit()
 
@@ -296,6 +313,7 @@ async def create_device(user_id: int, name: str, token: str, device_type: str):
         "created_at": created_at,
         "price_per_kwh": None,
         "sensor_names": {},
+        "sensor_count": sensor_count,
     }
 
 
