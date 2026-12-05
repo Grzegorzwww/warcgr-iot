@@ -227,15 +227,15 @@
 
                     <div id="water-dual" hidden>
                         <div class="cards two">
-                            <div class="card sensor-card" id="s-card-temperatura">
-                                <div class="card-label" id="s-name-temperatura">Czujnik 1</div>
-                                <div class="card-value big"><span id="s-temperatura">--</span><span class="unit">°C</span></div>
-                                <div class="card-sub" id="s-sub-temperatura"></div>
+                            <div class="card sensor-card" id="s-card-temp1">
+                                <div class="card-label" id="s-name-temp1">Sonda 1</div>
+                                <div class="card-value big"><span id="s-temp1">--</span><span class="unit">°C</span></div>
+                                <div class="card-sub" id="s-sub-temp1"></div>
                             </div>
-                            <div class="card sensor-card" id="s-card-temperatura2">
-                                <div class="card-label" id="s-name-temperatura2">Czujnik 2</div>
-                                <div class="card-value big"><span id="s-temperatura2">--</span><span class="unit">°C</span></div>
-                                <div class="card-sub" id="s-sub-temperatura2"></div>
+                            <div class="card sensor-card" id="s-card-temp2">
+                                <div class="card-label" id="s-name-temp2">Sonda 2</div>
+                                <div class="card-value big"><span id="s-temp2">--</span><span class="unit">°C</span></div>
+                                <div class="card-sub" id="s-sub-temp2"></div>
                             </div>
                         </div>
 
@@ -245,7 +245,7 @@
                                 <div class="hero-value"><span id="s-diff">--</span><span class="unit">°C</span></div>
                             </div>
                             <div class="hero-side">
-                                <button type="button" id="sensor-names-btn" class="link-btn">Zmień nazwy czujników</button>
+                                <button type="button" id="sensor-names-btn" class="link-btn">Zmień nazwy sond</button>
                             </div>
                         </div>
                     </div>
@@ -330,8 +330,8 @@
                    <code>TOKEN/zurzycie_pradu/power_w</code><br>
                    <code>TOKEN/zurzycie_pradu/kwh_last_1h</code> itd.</p>
                 <p><strong>Temperatura wody:</strong><br>
-                   <code>TOKEN/temperatura_wody</code> – czujnik 1<br>
-                   <code>TOKEN/temperatura_wody/temperatura2</code> – czujnik 2 (opcjonalny)<br>
+                   <code>TOKEN/temperatura_wody</code> – 1 sonda<br>
+                   <code>TOKEN/temperatura_wody/temp1</code>, <code>TOKEN/temperatura_wody/temp2</code> – 2 sondy<br>
                    <span class="muted small">wartość w °C jako tekst, np. 47.3</span></p>
                 <p class="muted small">Token jest tajny – kto go zna, może wysyłać dane w imieniu urządzenia.</p>
             </details>

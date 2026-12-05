@@ -186,6 +186,31 @@ def on_connect(client, userdata, flags, reason_code, properties):
         client.subscribe(topic, qos)
 
 
+def on_subscribe(client, userdata, mid, reason_codes, properties):
+    # Kod błędu (np. 128 = odmowa przez ACL brokera) widoczny w journalctl
+    print("Portal MQTT subscribe:", [str(code) for code in reason_codes])
+
+
+_logged_drops = set()
+
+
+def log_drop(topic: str, retained: bool):
+    """Jednorazowo loguje temat, którego portal nie przyjął (z powodem) – ułatwia diagnozę."""
+    if topic in _logged_drops or len(_logged_drops) > 200:
+        return
+
+    _logged_drops.add(topic)
+    token = topic.split("/", 1)[0]
+    info = known_tokens.get(token)
+
+    if info is None:
+        reason = "nieznany token (brak urządzenia o takim tokenie w portalu)"
+    else:
+        reason = f"temat/wartość odrzucone dla typu {info['device_type']} (retained={retained})"
+
+    print(f"Portal MQTT ignored {topic}: {reason}", flush=True)
+
+
 def on_message(client, userdata, msg):
     try:
         payload = msg.payload.decode()
@@ -193,6 +218,9 @@ def on_message(client, userdata, msg):
         return
 
     result = process_message(msg.topic, payload, retained=bool(msg.retain))
+
+    if result is None:
+        log_drop(msg.topic, bool(msg.retain))
 
     if result is None or _loop is None:
         return
@@ -230,6 +258,7 @@ def start_mqtt(loop):
         client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
 
     client.on_connect = on_connect
+    client.on_subscribe = on_subscribe
     client.on_message = on_message
 
     _client = client

@@ -706,6 +706,55 @@ function parsePrice(text) {
 }
 
 
+// Tematy MQTT urządzenia (z tokenem) – zgodne z portal/device_types.py
+function deviceTopics(device) {
+    const t = device.token;
+
+    if (device.device_type === "prad") {
+        return [`${t}/zurzycie_pradu/kwh`, `${t}/zurzycie_pradu/power_w`];
+    }
+
+    if (device.sensor_count === 2) {
+        return [`${t}/temperatura_wody/temp1`, `${t}/temperatura_wody/temp2`];
+    }
+
+    return [`${t}/temperatura_wody`];
+}
+
+
+function buildAdvanced(device) {
+    const details = el("details", "details");
+    const token = el("code", "token-box", device.token);
+    const copyBtn = el("button", "btn btn-copy", "Kopiuj token");
+
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+        if (await copyText(device.token)) {
+            copyBtn.textContent = "Skopiowano ✓";
+        } else {
+            selectText(token);
+            toast("Token zaznaczony – skopiuj go ręcznie", true);
+        }
+    });
+
+    details.append(
+        el("summary", "", "Dla zaawansowanych"),
+        el("div", "control-label", "Token urządzenia"),
+        token,
+        copyBtn,
+        el("div", "control-label", "Tematy MQTT")
+    );
+
+    for (const topic of deviceTopics(device)) {
+        details.append(el("code", "token-box", topic));
+    }
+
+    details.append(el("p", "muted small", "Token jest tajny – kto go zna, może wysyłać dane w imieniu urządzenia."));
+
+    return details;
+}
+
+
 function buildEditor(device) {
     const form = el("form", "editor");
     const nameId = `edit-name-${device.id}`;
@@ -764,6 +813,8 @@ function buildEditor(device) {
     if (Object.keys(sensorInputs).length) {
         form.append(el("p", "muted small", "Np. „Wejście” i „Wyjście”. Zostaw puste, aby użyć nazwy domyślnej."));
     }
+
+    form.append(buildAdvanced(device));
 
     const error = el("p", "error-text");
     const save = el("button", "btn btn-primary", "Zapisz");
