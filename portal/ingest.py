@@ -161,6 +161,24 @@ def process_message(topic: str, payload: str, retained: bool = False) -> Optiona
     return info["device_id"], device_type, metric, value
 
 
+# device_id -> liczba sond ostatnio zsynchronizowana z bazą (żeby nie pisać przy każdym odczycie)
+_synced_sensor_count = {}
+
+
+def observed_sensor_count(device_type: str, metric: str) -> Optional[int]:
+    """Temat temp1/temp2 = urządzenie z dwiema sondami; sam `temperatura` = z jedną."""
+    if device_type != "woda":
+        return None
+
+    if metric in ("temp1", "temp2"):
+        return 2
+
+    if metric == "temperatura":
+        return 1
+
+    return None
+
+
 def on_connect(client, userdata, flags, reason_code, properties):
     print("Portal MQTT connected:", reason_code)
 
@@ -185,6 +203,15 @@ def on_message(client, userdata, msg):
     if metric in stored_metrics:
         asyncio.run_coroutine_threadsafe(
             db.save_reading(device_id, metric, value),
+            _loop,
+        )
+
+    count = observed_sensor_count(device_type, metric)
+
+    if count is not None and _synced_sensor_count.get(device_id) != count:
+        _synced_sensor_count[device_id] = count
+        asyncio.run_coroutine_threadsafe(
+            db.update_device_sensor_count(device_id, count),
             _loop,
         )
 

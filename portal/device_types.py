@@ -48,8 +48,8 @@ DEVICE_TYPES = {
         "value_range": (-10.0, 150.0),
         # urządzenie publikuje co ~15 s – po minucie ciszy jest offline
         "online_timeout_s": 60,
-        # wiadomości retained to stare odczyty z brokera, nie bieżące dane
-        "ignore_retained": True,
+        # Firmware publikuje z retain=true, więc retained trzeba przyjmować
+        # (inaczej urządzenie wygląda na offline); świeżość pilnuje online_timeout_s
         # metryka -> domyślna nazwa sondy (użytkownik może ją zmienić);
         # używane tylko dla urządzeń z dwiema sondami
         "sensors": {"temp1": "Sonda 1", "temp2": "Sonda 2"},

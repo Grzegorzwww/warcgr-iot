@@ -722,31 +722,6 @@ function buildEditor(device) {
 
     form.append(nameLabel, nameInput);
 
-    let countSelect = null;
-
-    if (device.device_type === "woda") {
-        const countId = `edit-count-${device.id}`;
-        const countLabel = el("label", "control-label", "Liczba sond temperatury");
-
-        countSelect = el("select", "text-input");
-        countLabel.htmlFor = countId;
-        countSelect.id = countId;
-
-        for (const n of [1, 2]) {
-            const option = el("option", "", n === 1 ? "Jedna sonda" : "Dwie sondy");
-
-            option.value = String(n);
-            countSelect.append(option);
-        }
-
-        countSelect.value = String(device.sensor_count || 1);
-        form.append(
-            countLabel,
-            countSelect,
-            el("p", "muted small", "Ustawienie musi zgadzać się z ustawieniem w urządzeniu.")
-        );
-    }
-
     let priceInput = null;
 
     if (device.device_type === "prad") {
@@ -819,10 +794,6 @@ function buildEditor(device) {
             }
 
             body.price_per_kwh = price;
-        }
-
-        if (countSelect && Number(countSelect.value) !== (device.sensor_count || 1)) {
-            body.sensor_count = Number(countSelect.value);
         }
 
         if (Object.keys(sensorInputs).length) {

@@ -186,15 +186,19 @@ class IngestTests(unittest.TestCase):
 
         self.assertNotIn("temp2", ingest.latest["toks1"])
 
+    def test_observed_sensor_count(self):
+        self.assertEqual(ingest.observed_sensor_count("woda", "temp1"), 2)
+        self.assertEqual(ingest.observed_sensor_count("woda", "temp2"), 2)
+        self.assertEqual(ingest.observed_sensor_count("woda", "temperatura"), 1)
+        self.assertIsNone(ingest.observed_sensor_count("prad", "kwh"))
+
     def test_value_range_does_not_affect_other_types(self):
         self.assertIsNotNone(ingest.process_message("tok123/zurzycie_pradu/power_w", "3500"))
 
-    def test_retained_ignored_only_for_water(self):
-        self.assertIsNone(ingest.process_message("toks1/temperatura_wody", "40", retained=True))
-        self.assertNotIn("toks1", ingest.last_seen)
-        self.assertFalse(ingest.is_online("toks1"))
-
-        # licznik prądu przyjmuje retained jak dotychczas
+    def test_retained_is_accepted(self):
+        # Firmware publikuje z retain=true – takie odczyty muszą ustawiać status online
+        self.assertIsNotNone(ingest.process_message("toks1/temperatura_wody/temp1", "40", retained=True))
+        self.assertTrue(ingest.is_online("toks1"))
         self.assertIsNotNone(ingest.process_message("tok123/zurzycie_pradu/kwh", "1", retained=True))
 
     def test_online_timeout_per_type(self):

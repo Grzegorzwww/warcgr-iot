@@ -281,6 +281,15 @@ async def update_device(user_id: int, device_id: int, changes: dict):
     return await get_device(user_id, device_id)
 
 
+async def update_device_sensor_count(device_id: int, sensor_count: int):
+    async with _db() as db:
+        await db.execute(
+            "UPDATE devices SET sensor_count = ? WHERE id = ?",
+            (sensor_count, device_id),
+        )
+        await db.commit()
+
+
 async def count_devices(user_id: int) -> int:
     async with _db() as db:
         cursor = await db.execute(
